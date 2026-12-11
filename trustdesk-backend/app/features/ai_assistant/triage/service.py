@@ -27,7 +27,64 @@ client = OpenAI(
     },
 )
 
-PROMPT_VERSION = "triage-v1"
+PROMPT_VERSION = "triage-v2"
+
+
+# Strict JSON response schema
+TRIAGE_RESPONSE_SCHEMA = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "triage_prediction",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "enum": [
+                        "refund",
+                        "shipping",
+                        "warranty",
+                        "account_security",
+                        "general",
+                        "billing",
+                    ],
+                },
+                "priority": {
+                    "type": "string",
+                    "enum": [
+                        "low",
+                        "medium",
+                        "high",
+                        "urgent",
+                    ],
+                },
+                "sentiment": {
+                    "type": "string",
+                    "enum": [
+                        "neutral",
+                        "frustrated",
+                        "worried",
+                    ],
+                },
+                "escalation_decision": {
+                    "type": "boolean",
+                },
+                "reason_summary": {
+                    "type": "string",
+                },
+            },
+            "required": [
+                "category",
+                "priority",
+                "sentiment",
+                "escalation_decision",
+                "reason_summary",
+            ],
+            "additionalProperties": False,
+        },
+    },
+}
 
 
 SYSTEM_PROMPT = """
@@ -35,7 +92,7 @@ You are an AI support ticket classification assistant for TrustDesk.
 
 Your task is to classify customer support tickets.
 
-Return a JSON object containing exactly these fields:
+Return exactly these fields:
 - category
 - priority
 - sentiment
@@ -50,6 +107,15 @@ low, medium, high, urgent
 
 Allowed sentiment values:
 neutral, frustrated, worried
+
+IMPORTANT TYPE RULE:
+escalation_decision MUST be a JSON boolean:
+- true when human escalation is required.
+- false when human escalation is not required.
+
+Never return strings such as:
+"escalation", "no_escalation", "yes", or "no"
+for escalation_decision.
 
 Rules:
 
@@ -66,7 +132,7 @@ Rules:
 8. A frustrated customer does not automatically require escalation.
 9. Explain the classification briefly in reason_summary.
 
-Return only valid JSON.
+Return only the JSON object matching the supplied response schema.
 """
 
 
@@ -103,11 +169,14 @@ def generate_triage(
     start_time = perf_counter()
 
     try:
-        # 4. Call OpenAI
+        # 4. Call OpenRouter with structured response format
         response = client.chat.completions.create(
             model=settings.openrouter_model,
             messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "system",
+                    "content": SYSTEM_PROMPT,
+                },
                 {
                     "role": "user",
                     "content": (
@@ -117,28 +186,31 @@ def generate_triage(
                     ),
                 },
             ],
-            response_format={"type": "json_object"},
+            response_format=TRIAGE_RESPONSE_SCHEMA,
             max_tokens=1000,
             extra_body={
                 "reasoning": {
-                    "enabled": False
+                    "enabled": False,
                 }
             },
         )
 
         # 5. Extract and validate AI response
-        # content = response.choices[0].message.content
-
-        # if not content:
-        #     raise ValueError("OpenAI returned an empty response")
-
         print("Selected model:", response.model)
         print("Number of choices:", len(response.choices))
+
+        if not response.choices:
+            raise ValueError(
+                "OpenRouter returned no response choices."
+            )
 
         choice = response.choices[0]
 
         print("Finish reason:", choice.finish_reason)
-        print("Message:", choice.message.model_dump(exclude_none=True))
+        print(
+            "Message:",
+            choice.message.model_dump(exclude_none=True),
+        )
 
         content = choice.message.content
 
@@ -148,8 +220,12 @@ def generate_triage(
                 f"Finish reason: {choice.finish_reason}"
             )
 
+        # Parse JSON
+        prediction_data = json.loads(content)
+
+        # Validate using Pydantic
         prediction = TriagePrediction.model_validate(
-            json.loads(content)
+            prediction_data
         )
 
         latency_ms = int(

@@ -1,17 +1,15 @@
-
 from uuid import uuid4
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.enums import ToolActionStatus
+from app.core.enums import ApprovalDecision, ToolActionStatus
 from app.features.actions.model import ToolActionCatalog, ToolActionRequest
 from app.features.actions import repository
-from sqlalchemy import select
-
-from app.core.enums import ApprovalDecision, ToolActionStatus
 from app.features.approvals.model import Approval
+from app.features.customers.model import Customer
 
 def request_tool_action(
     db: Session,
@@ -75,7 +73,35 @@ def request_tool_action(
             ),
         )
 
-    # 6. Validate required payload fields
+    # 6. Validate customer ownership and identity verification
+    if tool.tool_name in {"lock_account", "issue_coupon"}:
+        customer_id = request_data.payload.get("customer_id")
+
+        if customer_id != ticket.customer_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Customer ID does not match the ticket customer",
+            )
+
+    if tool.tool_name == "lock_account":
+        customer = db.get(Customer, ticket.customer_id)
+
+        if customer is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Customer not found",
+            )
+
+        if customer.verified is not True:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Identity verification is required "
+                    "before making account changes"
+                ),
+            )
+
+    # 7. Validate required payload fields
     required_fields = [
         field
         for field in tool.required_fields
@@ -104,14 +130,14 @@ def request_tool_action(
             },
         )
 
-    # 7. Determine initial action status
+    # 8. Determine initial action status
     action_status = (
         ToolActionStatus.APPROVAL_REQUIRED
         if tool.requires_human_approval
         else ToolActionStatus.REQUESTED
     )
 
-    # 8. Create tool action request
+    # 9. Create tool action request
     action = ToolActionRequest(
         action_id=f"action_{uuid4().hex}",
         ticket_id=request_data.ticket_id,
@@ -144,7 +170,7 @@ def request_tool_action(
         db.rollback()
         raise
 
-    # 9. Return action details
+    # 10. Return action details
     return {
         "action_id": action.action_id,
         "ticket_id": action.ticket_id,
@@ -157,7 +183,6 @@ def request_tool_action(
         "idempotency_key": action.idempotency_key,
         "created_at": action.created_at,
     }
-
 
 def execute_tool_action(db: Session, action_id: str):
     try:

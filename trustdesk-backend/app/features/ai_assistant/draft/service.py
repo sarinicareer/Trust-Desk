@@ -1,3 +1,4 @@
+
 import json
 import time
 import uuid
@@ -40,6 +41,8 @@ from app.features.orders.model import Order
 
 from app.features.tickets.model import Ticket
 
+from app.features.customers.model import Customer
+
 from app.features.approvals.model import Approval
 
 from app.features.actions.model import ToolActionCatalog
@@ -63,7 +66,8 @@ client = OpenAI(
 )
 
 
-PROMPT_VERSION = "draft_v3"
+PROMPT_VERSION = "draft_v4"
+
 
 DRAFT_RESPONSE_SCHEMA = {
     "type": "object",
@@ -190,6 +194,11 @@ RESPONSE RULES:
 The backend will independently validate every recommendation.
 """
 
+
+# ---------------------------------------------------------
+# Build action payload
+# ---------------------------------------------------------
+
 def build_action_payload(
     tool_name: str,
     reason: str,
@@ -237,7 +246,6 @@ def build_action_payload(
 
         items = order.items or []
 
-        # Avoid guessing which item should be replaced.
         items_with_sku = [
             item
             for item in items
@@ -319,19 +327,40 @@ def generate_draft(
             detail="Triage must be completed before generating a draft",
         )
 
-    # 3. Fetch associated order
+    # 3. Fetch customer
+    customer = db.get(Customer, ticket.customer_id)
+
+    if customer is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Customer not found",
+        )
+
+    # 4. Check customer identity verification
+    identity_verified = customer.verified is True
+
+    account_verification_required = (
+        triage.category.value == "account_security"
+    )
+
+    account_verification_blocked = (
+        account_verification_required
+        and not identity_verified
+    )
+
+    # 5. Fetch associated order
     order = None
 
     if ticket.order_id:
         order = db.get(Order, ticket.order_id)
 
-    # 4. Check return eligibility
+    # 6. Check return eligibility
     eligibility = check_return_eligibility(
         order=order,
         ticket=ticket,
     )
 
-    # 5. Generate IDs
+    # 7. Generate IDs
     draft_id = f"draft_{uuid.uuid4().hex}"
     run_id = f"run_{uuid.uuid4().hex}"
 
@@ -339,7 +368,7 @@ def generate_draft(
 
     try:
 
-        # 6. Prepare ticket information
+        # 8. Prepare ticket information
         ticket_context = {
             "ticket_id": ticket.ticket_id,
             "subject": ticket.subject,
@@ -349,7 +378,7 @@ def generate_draft(
             "order_id": ticket.order_id,
         }
 
-        # 7. Prepare triage information
+        # 9. Prepare triage information
         triage_context = {
             "category": triage.category.value,
             "priority": triage.priority.value,
@@ -358,21 +387,12 @@ def generate_draft(
             "reason_summary": triage.reason_summary,
         }
 
-        # 8. Fetch available tools from database
+        # 10. Fetch complete action catalog
         tools_statement = select(ToolActionCatalog)
 
         all_tools = db.scalars(tools_statement).all()
 
-        # 9. Filter tools based on triage category
-        ticket_category = triage.category.value
-
-        eligible_tools = [
-            tool
-            for tool in all_tools
-            if ticket_category in tool.allowed_categories
-        ]
-
-        # 10. Prepare tool information for LLM
+        # 11. Prepare ALL catalog actions for the LLM
         available_tools = [
             {
                 "tool_name": tool.tool_name,
@@ -386,10 +406,10 @@ def generate_draft(
                 "risk_level": tool.risk_level.value,
                 "requires_human_approval": tool.requires_human_approval,
             }
-            for tool in eligible_tools
+            for tool in all_tools
         ]
 
-        # 11. Retrieve relevant knowledge chunks
+        # 12. Retrieve relevant knowledge chunks
         search_query = (
             f"{ticket.subject}\n"
             f"{ticket.body}\n"
@@ -408,25 +428,56 @@ def generate_draft(
             for chunk in retrieved_chunks
         })
 
-        # 12. Generate safe fallback when context is insufficient
-        # or triage already recommends escalation.
-        if not retrieved_chunks or triage.escalation_decision:
+        # 13. Safe fallback conditions
+        if (
+            not retrieved_chunks
+            or triage.escalation_decision
+            or account_verification_blocked
+        ):
 
-            generated = GeneratedDraftContent(
-                body=(
+            if account_verification_blocked:
+
+                fallback_body = (
+                    "For your security, we need to complete identity "
+                    "verification before making account changes. "
+                    "Our support team will review your request."
+                )
+
+                fallback_reason = (
+                    "Account change blocked because customer identity "
+                    "has not been verified."
+                )
+
+            elif not retrieved_chunks:
+
+                fallback_body = (
                     "Thank you for contacting us. We have received "
                     "your request and it requires further review by "
                     "our support team. A team member will review "
                     "the details and follow up with you."
-                ),
+                )
+
+                fallback_reason = (
+                    "No sufficiently relevant knowledge was found."
+                )
+
+            else:
+
+                fallback_body = (
+                    "Thank you for contacting us. We have received "
+                    "your request and it requires further review by "
+                    "our support team. A team member will review "
+                    "the details and follow up with you."
+                )
+
+                fallback_reason = triage.reason_summary
+
+            generated = GeneratedDraftContent(
+                body=fallback_body,
                 citations=[],
                 recommended_actions=[],
                 escalation_required=True,
-                escalation_reason=(
-                    "No sufficiently relevant knowledge was found."
-                    if not retrieved_chunks
-                    else triage.reason_summary
-                ),
+                escalation_reason=fallback_reason,
             )
 
             model_name = None
@@ -434,17 +485,18 @@ def generate_draft(
 
         else:
 
-            # 13. Prepare knowledge-base context
+            # 14. Prepare knowledge-base context
             knowledge_context = []
 
             for chunk in retrieved_chunks:
+
                 knowledge_context.append({
                     "doc_id": chunk["doc_id"],
                     "title": chunk["title"],
                     "content": chunk["content"],
                 })
 
-            # 14. Prepare complete LLM input
+            # 15. Prepare complete LLM input
             user_prompt = {
                 "ticket": ticket_context,
                 "triage": triage_context,
@@ -453,7 +505,7 @@ def generate_draft(
                 "available_tools": available_tools,
             }
 
-            # 15. Call OpenRouter with strict JSON Schema
+            # 16. Call OpenRouter with strict JSON Schema
             response = client.chat.completions.create(
                 model=settings.openrouter_model,
                 messages=[
@@ -522,7 +574,7 @@ def generate_draft(
                     "The model returned an unexpected response format"
                 )
 
-            # 16. Validate generated JSON using Pydantic
+            # 17. Validate generated JSON using Pydantic
             generated = GeneratedDraftContent.model_validate_json(
                 content
             )
@@ -535,7 +587,7 @@ def generate_draft(
                 else None
             )
 
-        # 17. Validate citations against retrieved documents
+        # 18. Validate citations against retrieved documents
         valid_citations = []
 
         for doc_id in generated.citations:
@@ -546,10 +598,14 @@ def generate_draft(
                 if chunk["doc_id"] == doc_id
             ]
 
-            if matching_chunks and doc_id not in [
-                item["doc_id"]
-                for item in valid_citations
-            ]:
+            if (
+                matching_chunks
+                and doc_id not in [
+                    item["doc_id"]
+                    for item in valid_citations
+                ]
+            ):
+
                 valid_citations.append({
                     "doc_id": doc_id,
                     "title": matching_chunks[0]["title"],
@@ -559,10 +615,10 @@ def generate_draft(
                     ],
                 })
 
-        # 18. Validate recommendations against the catalog
-        eligible_tools_by_name = {
+        # 19. Validate recommendations against the complete catalog
+        all_tools_by_name = {
             tool.tool_name: tool
-            for tool in eligible_tools
+            for tool in all_tools
         }
 
         recommended_actions = []
@@ -577,24 +633,43 @@ def generate_draft(
 
             # Prevent duplicate recommendations
             if tool_name in processed_tool_names:
+
                 rejected_recommendations.append({
                     "tool_name": tool_name,
                     "reason": "Duplicate recommendation.",
                 })
+
                 continue
 
             processed_tool_names.add(tool_name)
 
-            # Validate catalog availability
-            tool = eligible_tools_by_name.get(tool_name)
+            # Validate catalog existence
+            tool = all_tools_by_name.get(tool_name)
 
             if tool is None:
+
+                rejected_recommendations.append({
+                    "tool_name": tool_name,
+                    "reason": "Tool does not exist in the action catalog.",
+                })
+
+                continue
+
+            # Additional identity-verification protection
+            if (
+                account_verification_blocked
+                and tool_name in {
+                    "lock_account",
+                }
+            ):
+
                 rejected_recommendations.append({
                     "tool_name": tool_name,
                     "reason": (
-                        "Tool is not available for this ticket category."
+                        "Customer identity verification is required."
                     ),
                 })
+
                 continue
 
             # Build payload from trusted database records
@@ -607,16 +682,19 @@ def generate_draft(
             )
 
             if payload is None:
+
                 rejected_recommendations.append({
                     "tool_name": tool_name,
                     "reason": skip_reason,
                 })
+
                 continue
 
             # Generate unique idempotency key
             idempotency_key = f"{draft_id}:{tool_name}"
 
-            # Create action request in the same transaction
+            # Backend validates category, required fields,
+            # idempotency and approval requirements.
             action_result = request_tool_action(
                 db=db,
                 request_data=ToolActionRequestCreate(
@@ -657,7 +735,7 @@ def generate_draft(
             len(rejected_recommendations) == 0
         )
 
-        # 19. Create draft record
+        # 20. Create draft record
         draft = DraftReply(
             draft_id=draft_id,
             ticket_id=ticket_id,
@@ -666,12 +744,12 @@ def generate_draft(
             citations=valid_citations,
         )
 
-        # 20. Calculate execution time
+        # 21. Calculate execution time
         latency_ms = int(
             (time.perf_counter() - start_time) * 1000
         )
 
-        # 21. Create agent run trace
+        # 22. Create agent run trace
         agent_run = AgentRunTrace(
             run_id=run_id,
             ticket_id=ticket_id,
@@ -693,6 +771,11 @@ def generate_draft(
                     for action in recommended_actions
                 ),
                 "return_eligibility": eligibility,
+                "identity_verification": {
+                    "required": account_verification_required,
+                    "verified": identity_verified,
+                    "blocked": account_verification_blocked,
+                },
             },
             model_provider="openrouter",
             model_name=model_name,
@@ -701,7 +784,7 @@ def generate_draft(
             token_usage=token_usage,
         )
 
-        # 22. Save draft and agent trace
+        # 23. Save draft and agent trace
         add_draft(db, draft)
         add_agent_run(db, agent_run)
 
@@ -709,7 +792,7 @@ def generate_draft(
         db.commit()
         db.refresh(draft)
 
-        # 23. Return API response
+        # 24. Return API response
         return DraftGenerateResponse(
             draft_id=draft.draft_id,
             ticket_id=draft.ticket_id,
@@ -732,7 +815,6 @@ def generate_draft(
             status_code=500,
             detail=f"Draft generation failed: {str(exc)}",
         )
-
 
 # ---------------------------------------------------------
 # Return eligibility
