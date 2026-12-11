@@ -1,4 +1,5 @@
 
+from datetime import datetime
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -48,3 +49,50 @@ class KnowledgeSearchResult(BaseModel):
 class KnowledgeSearchResponse(BaseModel):
     query: str
     results: list[KnowledgeSearchResult]
+
+
+# ---------------------------------
+# Document listing and detail
+# ---------------------------------
+
+class KnowledgeDocumentSummary(BaseModel):
+    doc_id: str
+    title: str
+    source_path: str
+    version: int
+    audience: str
+    updated_at: datetime
+
+
+class KnowledgeDocumentListResponse(BaseModel):
+    documents: list[KnowledgeDocumentSummary]
+    total: int
+
+
+class KnowledgeDocumentDetailResponse(KnowledgeDocumentSummary):
+    content: str
+
+
+# ---------------------------------
+# Documents retrieved for a ticket
+# ---------------------------------
+
+class RetrievedDocumentInfo(BaseModel):
+    doc_id: str
+    title: str
+    source_path: str
+    version: int
+    audience: str
+
+
+class TicketDocumentRunResponse(BaseModel):
+    run_id: str
+    run_type: str
+    created_at: datetime
+    retrieved_doc_ids: list[str]
+    documents: list[RetrievedDocumentInfo]
+
+
+class TicketRetrievedDocumentsResponse(BaseModel):
+    ticket_id: str
+    runs: list[TicketDocumentRunResponse]

@@ -14,6 +14,9 @@ from app.features.ai_assistant.draft.service import (
     send_draft,
 )
 
+from app.features.customers.model import User
+from app.auth.dependencies import require_access
+
 
 router = APIRouter(
     prefix="/tickets",
@@ -21,6 +24,7 @@ router = APIRouter(
 )
 
 
+# Generate draft - Support agent only
 @router.post(
     "/{ticket_id}/draft",
     response_model=DraftGenerateResponse,
@@ -28,6 +32,9 @@ router = APIRouter(
 def generate_ticket_draft(
     ticket_id: str,
     db: Session = Depends(get_db),
+    current_user: User = Depends(
+        require_access("support_agent")
+    ),
 ):
     return generate_draft(
         db=db,
@@ -35,6 +42,7 @@ def generate_ticket_draft(
     )
 
 
+# Send approved draft - Support manager or admin
 @router.post(
     "/drafts/{draft_id}/send",
     response_model=DraftSendResponse,
@@ -42,6 +50,9 @@ def generate_ticket_draft(
 def send_approved_draft(
     draft_id: str,
     db: Session = Depends(get_db),
+    current_user: User = Depends(
+        require_access("support_manager", "admin")
+    ),
 ):
     return send_draft(
         db=db,

@@ -12,7 +12,7 @@ class Customer(Base):
 
     customer_id: Mapped[str] = mapped_column(String(100), primary_key=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
-    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    email: Mapped[str] = mapped_column(String(320),nullable=False,unique=True,index=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     tier: Mapped[CustomerTier] = mapped_column(SqlEnum(CustomerTier), nullable=False)

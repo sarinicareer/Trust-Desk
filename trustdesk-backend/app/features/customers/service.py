@@ -4,10 +4,11 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
+from app.auth.security import hash_password
 from app.features.customers.repository import CustomerRepository
-from app.features.customers.schemas import CustomerCreate
-from app.features.customers.model import Customer
-from app.core.enums import CustomerTier
+from app.features.customers.schemas import CustomerCreate, EmployeeCreate
+from app.features.customers.model import Customer, User
+from app.core.enums import CustomerTier, UserRole
 
 
 class CustomerService:
@@ -20,7 +21,6 @@ class CustomerService:
 
         email = str(data.email).lower()
 
-        # Check whether customer already exists
         existing_customer = CustomerRepository.get_by_email(
             db, email
         )
@@ -69,3 +69,44 @@ class CustomerService:
             limit=limit,
             tier=tier,
         )
+
+    @staticmethod
+    def create_employee(
+        db: Session,
+        data: EmployeeCreate
+    ) -> User:
+
+        email = str(data.email).lower()
+
+        # Bcrypt supports a maximum of 72 UTF-8 bytes
+        if len(data.password.encode("utf-8")) > 72:
+            raise ValueError(
+                "Password must not exceed 72 UTF-8 bytes"
+            )
+
+        # Admin accounts must be created through initial setup
+        if data.role == UserRole.ADMIN:
+            raise ValueError(
+                "Admin accounts must be provisioned separately"
+            )
+
+        existing_employee = CustomerRepository.get_user_by_email(
+            db, email
+        )
+
+        if existing_employee:
+            raise ValueError(
+                "Employee with this email already exists"
+            )
+
+        employee = User(
+            user_id=f"emp_{uuid4().hex[:12]}",
+            name=data.name,
+            email=email,
+            password_hash=hash_password(data.password),
+            role=data.role,
+            is_active=True,
+            created_at=datetime.now(timezone.utc),
+        )
+
+        return CustomerRepository.create_user(db, employee)

@@ -2,7 +2,7 @@
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
-from app.features.customers.model import Customer
+from app.features.customers.model import Customer, User
 from app.core.enums import CustomerTier
 
 class CustomerRepository:
@@ -24,7 +24,7 @@ class CustomerRepository:
     @staticmethod
     def get_by_email(db: Session, email: str) -> Customer | None:
         statement = select(Customer).where(
-            Customer.email == email
+            func.lower(Customer.email) == email.lower()
         )
         return db.scalar(statement)
 
@@ -36,7 +36,6 @@ class CustomerRepository:
         tier: CustomerTier | None = None,
     ):
         statement = select(Customer)
-
         count_statement = select(func.count()).select_from(Customer)
 
         if tier is not None:
@@ -54,3 +53,19 @@ class CustomerRepository:
         total = db.scalar(count_statement) or 0
 
         return customers, total
+
+    # ---------------- EMPLOYEE OPERATIONS ----------------
+
+    @staticmethod
+    def create_user(db: Session, user: User) -> User:
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return user
+
+    @staticmethod
+    def get_user_by_email(db: Session, email: str) -> User | None:
+        statement = select(User).where(
+            func.lower(User.email) == email.lower()
+        )
+        return db.scalar(statement)
