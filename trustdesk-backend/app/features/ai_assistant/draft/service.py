@@ -1,4 +1,3 @@
-
 import json
 import time
 import uuid
@@ -11,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+
 from app.core.enums import (
     DraftReplyStatus,
     RunType,
@@ -19,6 +19,7 @@ from app.core.enums import (
 )
 
 from app.features.ai_assistant.draft.model import DraftReply
+
 from app.features.ai_assistant.draft.schemas import (
     DraftGenerateResponse,
     GeneratedDraftContent,
@@ -36,14 +37,21 @@ from app.features.ai_assistant.agent_run.model import AgentRunTrace
 from app.features.knowledge.service import retrieve_relevant_chunks
 
 from app.features.orders.model import Order
+
 from app.features.tickets.model import Ticket
 
 from app.features.approvals.model import Approval
 
 from app.features.actions.model import ToolActionCatalog
+
 from app.features.actions.schemas import ToolActionRequestCreate
+
 from app.features.actions.service import request_tool_action
 
+
+# ---------------------------------------------------------
+# OpenRouter client
+# ---------------------------------------------------------
 
 client = OpenAI(
     base_url="https://openrouter.ai/api/v1",
@@ -55,8 +63,69 @@ client = OpenAI(
 )
 
 
-PROMPT_VERSION = "draft_v2"
+PROMPT_VERSION = "draft_v3"
 
+DRAFT_RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "body": {
+            "type": "string",
+            "description": "Complete customer-facing support reply.",
+        },
+        "citations": {
+            "type": "array",
+            "items": {
+                "type": "string",
+            },
+            "description": "Knowledge-base document IDs supporting the reply.",
+        },
+        "recommended_actions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "tool_name": {
+                        "type": "string",
+                        "description": "Exact tool name from available_tools.",
+                    },
+                    "requires_human_approval": {
+                        "type": "boolean",
+                        "description": "Approval requirement from the tool catalog.",
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "Reason for recommending the action.",
+                    },
+                },
+                "required": [
+                    "tool_name",
+                    "requires_human_approval",
+                    "reason",
+                ],
+                "additionalProperties": False,
+            },
+        },
+        "escalation_required": {
+            "type": "boolean",
+        },
+        "escalation_reason": {
+            "type": ["string", "null"],
+        },
+    },
+    "required": [
+        "body",
+        "citations",
+        "recommended_actions",
+        "escalation_required",
+        "escalation_reason",
+    ],
+    "additionalProperties": False,
+}
+
+
+# ---------------------------------------------------------
+# System prompt
+# ---------------------------------------------------------
 
 SYSTEM_PROMPT = """
 You are a support reply assistant for TrustDesk.
@@ -94,43 +163,32 @@ RETURN ELIGIBILITY RULES:
 
 TOOL RECOMMENDATION RULES:
 
-1. You will receive an available_tools list in the supplied context.
-2. Recommend tools only from this list.
-3. Never recommend a tool that is not present in available_tools.
-4. Consider the ticket content, triage category, order information,
+1. Recommend tools only from the supplied available_tools list.
+2. Never recommend a tool that is not present in available_tools.
+3. Consider the ticket content, triage category, order information,
    and return eligibility before recommending an action.
-5. Follow the required_fields defined for each tool.
-6. Do not invent missing information.
-7. Use the requires_human_approval value supplied by the tool catalog.
-8. Never claim that an action has been executed.
-9. If no available tool is appropriate, return an empty
+4. Follow the required_fields defined for each tool.
+5. Do not invent missing information.
+6. Use the requires_human_approval value supplied by the tool catalog.
+7. Never claim that an action has been executed.
+8. If no available tool is appropriate, return an empty
    recommended_actions array.
-10. If the case requires human review but no suitable tool exists,
-    set escalation_required to true and explain why.
+9. If the case requires human review but no suitable tool exists,
+   set escalation_required to true and explain why.
+
+RESPONSE RULES:
+
+- Return only the fields defined in the response schema.
+- Every field must be present.
+- Use an empty array when there are no citations or recommendations.
+- Use null for escalation_reason when escalation is not required.
+- escalation_required must be a JSON boolean.
+- requires_human_approval must be a JSON boolean.
+- Do not return yes/no strings.
+- Do not return Markdown or code fences.
 
 The backend will independently validate every recommendation.
-
-Return ONLY valid JSON in this exact structure:
-
-{
-    "body": "Customer-facing reply",
-    "citations": ["KB-REFUND-001"],
-    "recommended_actions": [
-        {
-            "tool_name": "tool_name_from_available_tools",
-            "requires_human_approval": true,
-            "reason": "Reason for recommending the action"
-        }
-    ],
-    "escalation_required": false,
-    "escalation_reason": null
-}
-
-escalation_required must be a JSON boolean.
-requires_human_approval must be a JSON boolean.
-Do not return yes/no strings.
 """
-
 
 def build_action_payload(
     tool_name: str,
@@ -233,6 +291,10 @@ def build_action_payload(
 
     return None, "No automatic payload builder is configured."
 
+
+# ---------------------------------------------------------
+# Generate draft
+# ---------------------------------------------------------
 
 def generate_draft(
     db: Session,
@@ -391,7 +453,7 @@ def generate_draft(
                 "available_tools": available_tools,
             }
 
-            # 15. Call OpenRouter
+            # 15. Call OpenRouter with strict JSON Schema
             response = client.chat.completions.create(
                 model=settings.openrouter_model,
                 messages=[
@@ -408,12 +470,22 @@ def generate_draft(
                         ),
                     },
                 ],
-                response_format={"type": "json_object"},
+                response_format={
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "trustdesk_draft_response",
+                        "strict": True,
+                        "schema": DRAFT_RESPONSE_SCHEMA,
+                    },
+                },
                 max_tokens=1500,
                 extra_body={
                     "reasoning": {
                         "enabled": False
-                    }
+                    },
+                    "provider": {
+                        "require_parameters": True
+                    },
                 },
             )
 
@@ -427,12 +499,30 @@ def generate_draft(
                     "Draft generation was truncated by the token limit"
                 )
 
+            if choice.finish_reason == "content_filter":
+                raise ValueError(
+                    "The model response was blocked by a content filter"
+                )
+
+            # Check whether the model refused the request
+            refusal = getattr(choice.message, "refusal", None)
+
+            if refusal:
+                raise ValueError(
+                    f"The model refused draft generation: {refusal}"
+                )
+
             content = choice.message.content
 
             if not content:
                 raise ValueError("The model returned empty content")
 
-            # 16. Validate generated JSON
+            if not isinstance(content, str):
+                raise ValueError(
+                    "The model returned an unexpected response format"
+                )
+
+            # 16. Validate generated JSON using Pydantic
             generated = GeneratedDraftContent.model_validate_json(
                 content
             )
@@ -644,6 +734,10 @@ def generate_draft(
         )
 
 
+# ---------------------------------------------------------
+# Return eligibility
+# ---------------------------------------------------------
+
 def check_return_eligibility(
     order: Order | None,
     ticket: Ticket,
@@ -707,6 +801,10 @@ def check_return_eligibility(
         ),
     }
 
+
+# ---------------------------------------------------------
+# Send draft
+# ---------------------------------------------------------
 
 def send_draft(
     db: Session,

@@ -16,6 +16,9 @@ from app.features.approvals.schemas import (
     DraftEditRequest,
 )
 
+from app.features.actions.model import ToolActionRequest
+from app.core.enums import ToolActionStatus
+from app.features.approvals.schemas import ActionApprovalRequest
 
 def review_draft(
     db: Session,
@@ -75,6 +78,67 @@ def review_draft(
         db.rollback()
         raise
 
+
+
+def review_tool_action(
+    db: Session,
+    action_id: str,
+    request: ActionApprovalRequest,
+):
+    try:
+        action = db.get(ToolActionRequest, action_id)
+
+        if not action:
+            raise HTTPException(
+                status_code=404,
+                detail="Tool action not found",
+            )
+
+        if action.status != ToolActionStatus.APPROVAL_REQUIRED:
+            raise HTTPException(
+                status_code=400,
+                detail="Tool action is not waiting for approval",
+            )
+
+        if not action.requires_human_approval:
+            raise HTTPException(
+                status_code=400,
+                detail="This action does not require human approval",
+            )
+
+        if request.decision not in (
+            ApprovalDecision.APPROVED,
+            ApprovalDecision.REJECTED,
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Only approved or rejected decisions are allowed for tool actions",
+            )
+
+        approval = Approval(
+            approval_id=f"approval_{uuid.uuid4().hex}",
+            draft_id=None,
+            action_id=action_id,
+            reviewer_id=request.reviewer_id,
+            decision=request.decision,
+            reason=request.reason,
+        )
+
+        create_approval(db, approval)
+
+        if request.decision == ApprovalDecision.APPROVED:
+            action.status = ToolActionStatus.APPROVED
+        else:
+            action.status = ToolActionStatus.REJECTED
+
+        db.commit()
+        db.refresh(approval)
+
+        return approval
+
+    except Exception:
+        db.rollback()
+        raise
 
 def edit_draft(
     db: Session,

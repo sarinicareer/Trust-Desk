@@ -8,6 +8,7 @@ from app.features.ai_assistant.triage.router import router as triage_router
 from app.features.ai_assistant.draft.router import router as draft_router
 from app.features.approvals.router import router as approvals_router
 from app.features.actions.router import router as actions_router
+from app.features.ai_assistant.agent_run.router import router as agent_run_router
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -19,3 +20,4 @@ api_router.include_router(triage_router)
 api_router.include_router(draft_router)
 api_router.include_router(approvals_router)
 api_router.include_router(actions_router)
+api_router.include_router(agent_run_router)

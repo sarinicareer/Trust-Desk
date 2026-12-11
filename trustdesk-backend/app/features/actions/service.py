@@ -6,9 +6,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.enums import ToolActionStatus
-from app.features.actions.model import ToolActionRequest
+from app.features.actions.model import ToolActionCatalog, ToolActionRequest
 from app.features.actions import repository
+from sqlalchemy import select
 
+from app.core.enums import ApprovalDecision, ToolActionStatus
+from app.features.approvals.model import Approval
 
 def request_tool_action(
     db: Session,
@@ -154,3 +157,113 @@ def request_tool_action(
         "idempotency_key": action.idempotency_key,
         "created_at": action.created_at,
     }
+
+
+def execute_tool_action(db: Session, action_id: str):
+    try:
+        # 1. Fetch the action
+        action = db.get(ToolActionRequest, action_id)
+
+        if action is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Tool action not found",
+            )
+
+        # 2. Prevent duplicate execution
+        if action.status == ToolActionStatus.EXECUTED:
+            raise HTTPException(
+                status_code=409,
+                detail="Tool action has already been executed",
+            )
+
+        # 3. Check approval for actions requiring approval
+        if action.requires_human_approval:
+            approval = db.scalars(
+                select(Approval)
+                .where(Approval.action_id == action_id)
+                .order_by(Approval.created_at.desc())
+                .limit(1)
+            ).first()
+
+            if approval is None or approval.decision != ApprovalDecision.APPROVED:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Tool action has not been approved",
+                )
+
+            if action.status != ToolActionStatus.APPROVED:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Tool action is not in approved status",
+                )
+
+        elif action.status != ToolActionStatus.REQUESTED:
+            raise HTTPException(
+                status_code=400,
+                detail="Tool action is not ready for execution",
+            )
+
+        # 4. Fetch the tool catalog entry
+        tool = db.get(ToolActionCatalog, action.tool_id)
+
+        if tool is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Tool action catalog entry not found",
+            )
+
+        # 5. Execute the supported simulated action
+        if tool.tool_name == "issue_coupon":
+            amount = action.payload.get("amount")
+            customer_id = action.payload.get("customer_id")
+
+            max_amount = tool.metadata_json.get("max_amount_inr", 1000)
+
+            if (
+                isinstance(amount, bool)
+                or not isinstance(amount, (int, float))
+                or amount <= 0
+                or amount > max_amount
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Invalid coupon amount",
+                )
+
+            if not customer_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Customer ID is required",
+                )
+
+            execution_result = {
+                "message": "Coupon issued successfully (simulated)",
+                "customer_id": customer_id,
+                "amount": amount,
+                "currency": "INR",
+                "simulated": True,
+            }
+
+        else:
+            raise HTTPException(
+                status_code=501,
+                detail=f"Execution handler not implemented for '{tool.tool_name}'",
+            )
+
+        # 6. Update action status
+        action.status = ToolActionStatus.EXECUTED
+
+        db.commit()
+        db.refresh(action)
+
+        return {
+            "action_id": action.action_id,
+            "tool_name": tool.tool_name,
+            "status": action.status,
+            "execution_result": execution_result,
+        }
+
+    except Exception:
+        db.rollback()
+        raise

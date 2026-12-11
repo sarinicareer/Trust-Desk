@@ -24,3 +24,10 @@ def request_tool_action(
         db,
         request_data,
     )
+
+@router.post("/{action_id}/execute")
+def execute_tool_action_endpoint(
+    action_id: str,
+    db: Session = Depends(get_db),
+):
+    return service.execute_tool_action(db, action_id)
