@@ -26,6 +26,7 @@ class CustomerResponse(BaseModel):
     created_at: datetime
     verified: bool
     tags: list[str]
+    is_active: bool
 
 
 class CustomerListResponse(BaseModel):

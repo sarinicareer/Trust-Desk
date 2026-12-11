@@ -22,17 +22,12 @@ from app.database.base import Base
 class ToolActionCatalog(Base):
     __tablename__ = "tool_action_catalog"
 
-    tool_name: Mapped[str] = mapped_column(
-        String(100),
-        unique=True,
-        nullable=False,
-    )
+    tool_id: Mapped[str] = mapped_column(String(100), primary_key=True)
 
     tool_name: Mapped[str] = mapped_column(
         String(100),
         unique=True,
         nullable=False,
-        index=True,
     )
 
     description: Mapped[str] = mapped_column(Text, nullable=False)

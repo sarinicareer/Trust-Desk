@@ -1,10 +1,11 @@
+
 from datetime import datetime
 
-from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    JSON,
     String,
     Text,
     func,
@@ -50,9 +51,8 @@ class KnowledgeChunk(Base):
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
 
-    # Change 1536 to the dimension returned by your embedding model.
     embedding: Mapped[list[float]] = mapped_column(
-        Vector(1536),
+        JSON,
         nullable=False,
     )
 

@@ -3,7 +3,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from app.features.customers.model import Customer
-
+from app.core.enums import CustomerTier
 
 class CustomerRepository:
 
@@ -32,19 +32,25 @@ class CustomerRepository:
     def get_all(
         db: Session,
         skip: int = 0,
-        limit: int = 20
-    ) -> tuple[list[Customer], int]:
+        limit: int = 20,
+        tier: CustomerTier | None = None,
+    ):
+        statement = select(Customer)
+
+        count_statement = select(func.count()).select_from(Customer)
+
+        if tier is not None:
+            statement = statement.where(Customer.tier == tier)
+            count_statement = count_statement.where(Customer.tier == tier)
 
         statement = (
-            select(Customer)
+            statement
             .order_by(Customer.created_at.desc())
             .offset(skip)
             .limit(limit)
         )
 
         customers = list(db.scalars(statement).all())
-
-        count_statement = select(func.count()).select_from(Customer)
         total = db.scalar(count_statement) or 0
 
         return customers, total

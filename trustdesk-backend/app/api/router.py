@@ -1,18 +1,21 @@
 from fastapi import APIRouter
 
-from app.customers.router import router as customer_router
-from app.orders.router import router as order_router
-from app.tickets.router import router as ticket_router
-from app.ai_assistant.router import router as ai_router
-from app.approvals.router import router as approval_router
-from app.actions.router import router as action_router
-
+from app.features.customers.router import router as customer_router
+from app.features.orders.router import router as order_router
+from app.features.tickets.router import router as ticket_router
+from app.features.knowledge.router import router as knowledge_router
+from app.features.ai_assistant.triage.router import router as triage_router
+from app.features.ai_assistant.draft.router import router as draft_router
+from app.features.approvals.router import router as approvals_router
+from app.features.actions.router import router as actions_router
 
 api_router = APIRouter(prefix="/api/v1")
 
 api_router.include_router(customer_router)
 api_router.include_router(order_router)
 api_router.include_router(ticket_router)
-api_router.include_router(ai_router)
-api_router.include_router(approval_router)
-api_router.include_router(action_router)
+api_router.include_router(knowledge_router)
+api_router.include_router(triage_router)
+api_router.include_router(draft_router)
+api_router.include_router(approvals_router)
+api_router.include_router(actions_router)

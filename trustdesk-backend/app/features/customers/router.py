@@ -9,7 +9,7 @@ from app.features.customers.schemas import (
     CustomerListResponse,
 )
 from app.features.customers.service import CustomerService
-
+from app.core.enums import CustomerTier
 
 router = APIRouter(
     prefix="/customers",
@@ -43,12 +43,14 @@ def create_customer(
 def get_customers(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=20, ge=1, le=100),
+    tier: CustomerTier | None = Query(default=None),
     db: Session = Depends(get_db),
 ):
     customers, total = CustomerService.get_customers(
         db=db,
         skip=skip,
         limit=limit,
+        tier=tier,
     )
 
     return {

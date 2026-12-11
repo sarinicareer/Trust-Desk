@@ -4,15 +4,16 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 from app.core.enums import OrderStatus, PaymentStatus
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class OrderItemResponse(BaseModel):
-    sku: str | None = None
-    name: str | None = None
-    quantity: int | None = None
-    price: int | None = None
-
-
+    sku: str
+    name: str
+    quantity: int = Field(gt=0)
+    category: str
+    final_sale: bool
+    
 class OrderResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

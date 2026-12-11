@@ -7,12 +7,18 @@ from app.features.tickets.model import Ticket
 
 class TicketRepository:
 
+
     @staticmethod
     def create(db: Session, ticket: Ticket) -> Ticket:
-        db.add(ticket)
-        db.commit()
-        db.refresh(ticket)
-        return ticket
+        try:
+            db.add(ticket)
+            db.commit()
+            db.refresh(ticket)
+            return ticket
+        except Exception:
+            db.rollback()
+            raise
+
 
     @staticmethod
     def get_by_id(db: Session, ticket_id: str) -> Ticket | None:

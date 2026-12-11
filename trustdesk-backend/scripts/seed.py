@@ -1,12 +1,16 @@
+
 import json
 from pathlib import Path
 
-from sqlalchemy import select
+from app.database.base import Base
+from app.database.session import SessionLocal, engine
 
-from app.database import SessionLocal
-from app.models.customer import Customer
-from app.models.order import Order
-from app.models.ticket import Ticket
+# Import all models so SQLAlchemy registers them with Base.metadata
+import app.database.models  # noqa: F401
+
+from app.features.customers.model import Customer
+from app.features.orders.model import Order
+from app.features.tickets.model import Ticket
 
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -31,7 +35,6 @@ def seed_customers(session):
             continue
 
         customer = Customer(**customer_data)
-
         session.add(customer)
 
     session.flush()
@@ -49,7 +52,6 @@ def seed_orders(session):
             continue
 
         order = Order(**order_data)
-
         session.add(order)
 
     session.flush()
@@ -67,13 +69,15 @@ def seed_tickets(session):
             continue
 
         ticket = Ticket(**ticket_data)
-
         session.add(ticket)
 
     session.flush()
 
 
 def seed_database():
+    # Create all database tables from registered SQLAlchemy models.
+    Base.metadata.create_all(bind=engine)
+
     with SessionLocal() as session:
         try:
             seed_customers(session)

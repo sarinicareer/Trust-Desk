@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.features.customers.repository import CustomerRepository
 from app.features.customers.schemas import CustomerCreate
 from app.features.customers.model import Customer
+from app.core.enums import CustomerTier
 
 
 class CustomerService:
@@ -59,6 +60,12 @@ class CustomerService:
     def get_customers(
         db: Session,
         skip: int = 0,
-        limit: int = 20
+        limit: int = 20,
+        tier: CustomerTier | None = None,
     ):
-        return CustomerRepository.get_all(db, skip, limit)
+        return CustomerRepository.get_all(
+            db=db,
+            skip=skip,
+            limit=limit,
+            tier=tier,
+        )

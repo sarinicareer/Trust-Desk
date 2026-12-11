@@ -4,7 +4,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     app_name: str = "TrustDesk API"
     environment: str = "development"
-    database_url: str
+
+    openrouter_api_key: str
+    openrouter_model: str = "openrouter/free"
 
     model_config = SettingsConfigDict(
         env_file=".env",

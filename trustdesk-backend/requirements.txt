@@ -5,7 +5,6 @@ uvicorn[standard]
 
 # Database
 sqlalchemy
-psycopg[binary]
 alembic
 
 # Environment variables
@@ -28,3 +27,4 @@ openai
 
 # Utilities
 python-multipart
+psycopg2-binary
