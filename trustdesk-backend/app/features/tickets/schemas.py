@@ -3,7 +3,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from datetime import datetime
 
 from app.core.enums import TicketChannel, TicketStatus
-
+from app.features.customers.schemas import CustomerResponse
+from app.features.orders.schemas import OrderResponse
 
 class TicketCreate(BaseModel):
     customer_id: str = Field(min_length=1)
@@ -45,3 +46,8 @@ class TicketResponse(BaseModel):
 class TicketListResponse(BaseModel):
     tickets: list[TicketResponse]
     total: int
+
+class TicketContextResponse(BaseModel):
+    ticket_id: str
+    customer: CustomerResponse
+    orders: list[OrderResponse]

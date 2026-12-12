@@ -47,3 +47,11 @@ def get_latest_triage(db: Session, ticket_id: str):
     )
 
     return db.scalars(statement).first()
+
+def get_all_tool_action_requests(db: Session):
+    statement = (
+        select(ToolActionRequest)
+        .order_by(ToolActionRequest.created_at.desc())
+    )
+
+    return db.scalars(statement).all()

@@ -10,11 +10,13 @@ from app.features.customers.schemas import (
     CustomerListResponse,
     EmployeeCreate,
     EmployeeResponse,
+    EmployeeListResponse
 )
 from app.features.customers.service import CustomerService
 from app.features.customers.model import Customer, User
 from app.core.enums import CustomerTier
 from app.auth.dependencies import require_access
+
 
 
 # Customer router
@@ -137,3 +139,25 @@ def create_employee(
             status_code=409,
             detail=str(exc),
         )
+
+# Admin only: Get all employees
+@employee_router.get(
+    "/employees",
+    response_model=EmployeeListResponse,
+)
+def get_employees(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_access("admin")),
+):
+    employees, total = CustomerService.get_employees(
+        db=db,
+        skip=skip,
+        limit=limit,
+    )
+
+    return {
+        "employees": employees,
+        "total": total,
+    }

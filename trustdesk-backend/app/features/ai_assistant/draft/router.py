@@ -51,7 +51,7 @@ def send_approved_draft(
     draft_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_access("support_manager", "admin")
+        require_access("support_agent")
     ),
 ):
     return send_draft(

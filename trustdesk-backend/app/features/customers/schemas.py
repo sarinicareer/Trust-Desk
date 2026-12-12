@@ -58,3 +58,7 @@ class EmployeeResponse(BaseModel):
     role: UserRole
     is_active: bool
     created_at: datetime
+
+class EmployeeListResponse(BaseModel):
+    employees: list[EmployeeResponse]
+    total: int

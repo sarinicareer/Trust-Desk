@@ -77,3 +77,35 @@ class TicketService:
         return TicketRepository.get_all(
             db, customer_id, skip, limit
         )
+
+    @staticmethod
+    def get_ticket_context(db: Session, ticket_id: str):
+        # Get ticket
+        ticket = TicketRepository.get_by_id(db, ticket_id)
+
+        if not ticket:
+            raise LookupError("Ticket not found")
+
+        # Get customer associated with ticket
+        customer = CustomerRepository.get_by_id(
+            db, ticket.customer_id
+        )
+
+        if not customer:
+            raise LookupError("Customer not found")
+
+        # Get all orders belonging to this customer
+        orders, _ = OrderRepository.get_by_customer(
+            db=db,
+            customer_id=ticket.customer_id,
+            skip=0,
+            limit=100,
+            status=None,
+            payment_status=None,
+        )
+
+        return {
+            "ticket_id": ticket.ticket_id,
+            "customer": customer,
+            "orders": orders,
+        }

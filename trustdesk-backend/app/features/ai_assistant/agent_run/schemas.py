@@ -24,3 +24,7 @@ class AgentRunTraceResponse(BaseModel):
     cost_estimate: float | None
 
     model_config = ConfigDict(from_attributes=True)
+
+class AgentRunListResponse(BaseModel):
+    total: int
+    runs: list[AgentRunTraceResponse]

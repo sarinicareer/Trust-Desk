@@ -110,3 +110,15 @@ class CustomerService:
         )
 
         return CustomerRepository.create_user(db, employee)
+
+    @staticmethod
+    def get_employees(
+        db: Session,
+        skip: int = 0,
+        limit: int = 20,
+    ):
+        return CustomerRepository.get_all_users(
+            db=db,
+            skip=skip,
+            limit=limit,
+        )

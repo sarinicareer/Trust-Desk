@@ -14,7 +14,6 @@ from app.features.actions import service
 from app.features.customers.model import User
 from app.auth.dependencies import require_access
 
-
 router = APIRouter(
     prefix="/actions",
     tags=["Tool Actions"],
@@ -45,10 +44,20 @@ def execute_tool_action_endpoint(
     action_id: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(
-        require_access("support_manager", "admin")
+        require_access("support_agent", "support_manager", "admin")
     ),
 ):
     return service.execute_tool_action(
         db,
         action_id,
     )
+
+# Get all tool action requests - All employees
+@router.get("/")
+def get_all_tool_actions_endpoint(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(
+        require_access("support_agent", "support_manager", "admin")
+    ),
+):
+    return service.get_all_tool_actions(db)

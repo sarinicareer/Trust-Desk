@@ -4,8 +4,11 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.enums import RiskLevel, ToolActionStatus
-
+from app.core.enums import (
+    ApprovalDecision,
+    RiskLevel,
+    ToolActionStatus,
+)
 
 class ToolActionRequestCreate(BaseModel):
     ticket_id: str = Field(min_length=1)
@@ -27,3 +30,8 @@ class ToolActionRequestResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ToolActionReviewRequest(BaseModel):
+    decision: ApprovalDecision
+    reason: str | None = None

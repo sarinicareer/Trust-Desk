@@ -184,6 +184,7 @@ def request_tool_action(
         "created_at": action.created_at,
     }
 
+
 def execute_tool_action(db: Session, action_id: str):
     try:
         # 1. Fetch the action
@@ -202,7 +203,7 @@ def execute_tool_action(db: Session, action_id: str):
                 detail="Tool action has already been executed",
             )
 
-        # 3. Check approval for actions requiring approval
+        # 3. Check approval
         if action.requires_human_approval:
             approval = db.scalars(
                 select(Approval)
@@ -211,7 +212,10 @@ def execute_tool_action(db: Session, action_id: str):
                 .limit(1)
             ).first()
 
-            if approval is None or approval.decision != ApprovalDecision.APPROVED:
+            if (
+                approval is None
+                or approval.decision != ApprovalDecision.APPROVED
+            ):
                 raise HTTPException(
                     status_code=403,
                     detail="Tool action has not been approved",
@@ -229,7 +233,7 @@ def execute_tool_action(db: Session, action_id: str):
                 detail="Tool action is not ready for execution",
             )
 
-        # 4. Fetch the tool catalog entry
+        # 4. Fetch tool catalog entry
         tool = db.get(ToolActionCatalog, action.tool_id)
 
         if tool is None:
@@ -238,12 +242,21 @@ def execute_tool_action(db: Session, action_id: str):
                 detail="Tool action catalog entry not found",
             )
 
-        # 5. Execute the supported simulated action
-        if tool.tool_name == "issue_coupon":
-            amount = action.payload.get("amount")
-            customer_id = action.payload.get("customer_id")
+        payload = action.payload or {}
 
-            max_amount = tool.metadata_json.get("max_amount_inr", 1000)
+        # 5. Execute simulated business operations
+
+        # -----------------------------------------
+        # A. ISSUE COUPON
+        # -----------------------------------------
+        if tool.tool_name == "issue_coupon":
+            amount = payload.get("amount")
+            customer_id = payload.get("customer_id")
+            reason = payload.get("reason")
+
+            max_amount = (tool.metadata_json or {}).get(
+                "max_amount_inr", 1000
+            )
 
             if (
                 isinstance(amount, bool)
@@ -256,24 +269,115 @@ def execute_tool_action(db: Session, action_id: str):
                     detail="Invalid coupon amount",
                 )
 
-            if not customer_id:
+            if not customer_id or not isinstance(customer_id, str):
                 raise HTTPException(
                     status_code=400,
-                    detail="Customer ID is required",
+                    detail="Valid customer ID is required",
+                )
+
+            if not reason or not isinstance(reason, str):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Valid coupon reason is required",
                 )
 
             execution_result = {
                 "message": "Coupon issued successfully (simulated)",
+                "coupon_reference": f"coupon_{uuid4().hex[:12]}",
                 "customer_id": customer_id,
                 "amount": amount,
                 "currency": "INR",
+                "reason": reason,
                 "simulated": True,
             }
 
+        # -----------------------------------------
+        # B. CREATE REPLACEMENT ORDER
+        # -----------------------------------------
+        elif tool.tool_name == "create_replacement_order":
+            order_id = payload.get("order_id")
+            sku = payload.get("sku")
+            reason = payload.get("reason")
+
+            if not isinstance(order_id, str) or not order_id.strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Valid order ID is required",
+                )
+
+            if not isinstance(sku, str) or not sku.strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Valid SKU is required",
+                )
+
+            if not isinstance(reason, str) or not reason.strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Replacement reason is required",
+                )
+
+            execution_result = {
+                "message": "Replacement order created successfully (simulated)",
+                "replacement_reference": f"replacement_{uuid4().hex[:12]}",
+                "original_order_id": order_id,
+                "sku": sku,
+                "reason": reason,
+                "status": "replacement_requested",
+                "simulated": True,
+            }
+
+        # -----------------------------------------
+        # C. START REFUND REVIEW
+        # -----------------------------------------
+        elif tool.tool_name == "start_refund_review":
+            order_id = payload.get("order_id")
+            reason = payload.get("reason")
+            amount = payload.get("amount")
+
+            if not isinstance(order_id, str) or not order_id.strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Valid order ID is required",
+                )
+
+            if not isinstance(reason, str) or not reason.strip():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Refund review reason is required",
+                )
+
+            if (
+                isinstance(amount, bool)
+                or not isinstance(amount, (int, float))
+                or amount <= 0
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Valid refund amount is required",
+                )
+
+            execution_result = {
+                "message": "Refund review started successfully (simulated)",
+                "refund_review_reference": f"refund_review_{uuid4().hex[:12]}",
+                "order_id": order_id,
+                "amount": amount,
+                "currency": "INR",
+                "reason": reason,
+                "status": "refund_under_review",
+                "simulated": True,
+            }
+
+        # -----------------------------------------
+        # D. UNSUPPORTED ACTION
+        # -----------------------------------------
         else:
             raise HTTPException(
                 status_code=501,
-                detail=f"Execution handler not implemented for '{tool.tool_name}'",
+                detail=(
+                    f"Execution handler not implemented "
+                    f"for '{tool.tool_name}'"
+                ),
             )
 
         # 6. Update action status
@@ -282,6 +386,7 @@ def execute_tool_action(db: Session, action_id: str):
         db.commit()
         db.refresh(action)
 
+        # 7. Return execution details
         return {
             "action_id": action.action_id,
             "tool_name": tool.tool_name,
@@ -292,3 +397,29 @@ def execute_tool_action(db: Session, action_id: str):
     except Exception:
         db.rollback()
         raise
+
+def get_all_tool_actions(db: Session):
+    actions = repository.get_all_tool_action_requests(db)
+
+    results = []
+
+    for action in actions:
+        tool = db.get(ToolActionCatalog, action.tool_id)
+
+        results.append({
+            "action_id": action.action_id,
+            "ticket_id": action.ticket_id,
+            "tool_id": action.tool_id,
+            "tool_name": tool.tool_name if tool else None,
+            "payload": action.payload,
+            "requires_human_approval": action.requires_human_approval,
+            "risk_level": action.risk_level,
+            "status": action.status,
+            "idempotency_key": action.idempotency_key,
+            "created_at": action.created_at,
+        })
+
+    return {
+        "total": len(results),
+        "actions": results,
+    }

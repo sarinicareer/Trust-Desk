@@ -40,7 +40,9 @@ class CustomerRepository:
 
         if tier is not None:
             statement = statement.where(Customer.tier == tier)
-            count_statement = count_statement.where(Customer.tier == tier)
+            count_statement = count_statement.where(
+                Customer.tier == tier
+            )
 
         statement = (
             statement
@@ -69,3 +71,23 @@ class CustomerRepository:
             func.lower(User.email) == email.lower()
         )
         return db.scalar(statement)
+
+    @staticmethod
+    def get_all_users(
+        db: Session,
+        skip: int = 0,
+        limit: int = 20,
+    ):
+        statement = (
+            select(User)
+            .order_by(User.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+        )
+
+        count_statement = select(func.count()).select_from(User)
+
+        employees = list(db.scalars(statement).all())
+        total = db.scalar(count_statement) or 0
+
+        return employees, total

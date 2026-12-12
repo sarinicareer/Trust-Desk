@@ -1,3 +1,4 @@
+
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
@@ -14,3 +15,30 @@ def get_agent_run_trace(db: Session, run_id: str):
         )
 
     return agent_run
+
+
+def get_all_agent_runs(
+    db: Session,
+    run_id: str | None = None,
+    ticket_id: str | None = None,
+    skip: int = 0,
+    limit: int = 20,
+):
+    runs = repository.get_all_agent_runs(
+        db=db,
+        run_id=run_id,
+        ticket_id=ticket_id,
+        skip=skip,
+        limit=limit,
+    )
+
+    total = repository.get_agent_run_count(
+        db=db,
+        run_id=run_id,
+        ticket_id=ticket_id,
+    )
+
+    return {
+        "total": total,
+        "runs": runs,
+    }

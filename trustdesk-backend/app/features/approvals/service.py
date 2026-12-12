@@ -4,26 +4,32 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.core.enums import ApprovalDecision, DraftReplyStatus
+from app.core.enums import (
+    ApprovalDecision,
+    DraftReplyStatus,
+    ToolActionStatus,
+)
+
 from app.features.approvals.model import Approval
 from app.features.approvals.repository import (
-    create_approval,
-    get_approvals_by_draft,
+    create_approval
 )
+from app.features.customers.model import User
 from app.features.ai_assistant.draft.model import DraftReply
+from app.features.actions.model import ToolActionRequest
+
 from app.features.approvals.schemas import (
     DraftApprovalRequest,
     DraftEditRequest,
+    ActionApprovalRequest,
 )
 
-from app.features.actions.model import ToolActionRequest
-from app.core.enums import ToolActionStatus
-from app.features.approvals.schemas import ActionApprovalRequest
 
 def review_draft(
     db: Session,
     draft_id: str,
     request: DraftApprovalRequest,
+    reviewer_id: str,
 ):
     try:
         draft = db.get(DraftReply, draft_id)
@@ -53,7 +59,7 @@ def review_draft(
             approval_id=f"approval_{uuid.uuid4().hex}",
             draft_id=draft_id,
             action_id=None,
-            reviewer_id=request.reviewer_id,
+            reviewer_id=reviewer_id,
             decision=request.decision,
             reason=request.reason,
         )
@@ -79,11 +85,11 @@ def review_draft(
         raise
 
 
-
 def review_tool_action(
     db: Session,
     action_id: str,
     request: ActionApprovalRequest,
+    reviewer_id: str,
 ):
     try:
         action = db.get(ToolActionRequest, action_id)
@@ -119,7 +125,7 @@ def review_tool_action(
             approval_id=f"approval_{uuid.uuid4().hex}",
             draft_id=None,
             action_id=action_id,
-            reviewer_id=request.reviewer_id,
+            reviewer_id=reviewer_id,
             decision=request.decision,
             reason=request.reason,
         )
@@ -140,10 +146,12 @@ def review_tool_action(
         db.rollback()
         raise
 
+
 def edit_draft(
     db: Session,
     draft_id: str,
     request: DraftEditRequest,
+    reviewer_id: str,
 ):
     try:
         draft = db.get(DraftReply, draft_id)
@@ -154,10 +162,13 @@ def edit_draft(
                 detail="Draft not found",
             )
 
-        if draft.status == DraftReplyStatus.SENT:
+        if draft.status not in (
+            DraftReplyStatus.GENERATED,
+            DraftReplyStatus.EDITED,
+        ):
             raise HTTPException(
                 status_code=400,
-                detail="A sent draft cannot be edited",
+                detail="Only generated or edited drafts can be edited",
             )
 
         draft.body = request.body
@@ -167,9 +178,9 @@ def edit_draft(
             approval_id=f"approval_{uuid.uuid4().hex}",
             draft_id=draft_id,
             action_id=None,
-            reviewer_id=request.reviewer_id,
+            reviewer_id=reviewer_id,
             decision=ApprovalDecision.NEEDS_CHANGES,
-            reason=request.reason or "Draft edited by reviewer.",
+            reason=request.reason or "Draft edited by support agent.",
         )
 
         create_approval(db, approval)
@@ -200,4 +211,73 @@ def get_draft_approval_history(
             detail="Draft not found",
         )
 
-    return get_approvals_by_draft(db, draft_id)
+    history = (
+        db.query(
+            Approval,
+            User.name.label("reviewer_name"),
+        )
+        .outerjoin(
+            User,
+            User.user_id == Approval.reviewer_id,
+        )
+        .filter(
+            Approval.draft_id == draft_id
+        )
+        .order_by(
+            Approval.created_at.asc()
+        )
+        .all()
+    )
+
+    return [
+        {
+            "approval_id": approval.approval_id,
+            "draft_id": approval.draft_id,
+            "action_id": approval.action_id,
+            "reviewer_id": approval.reviewer_id,
+            "reviewer_name": reviewer_name,
+            "decision": approval.decision,
+            "reason": approval.reason,
+            "created_at": approval.created_at,
+        }
+        for approval, reviewer_name in history
+    ]
+
+# Get drafts with optional status filter
+def get_drafts(
+    db: Session,
+    status: str | None = None,
+):
+    query = db.query(DraftReply)
+
+    if status == "pending":
+        query = query.filter(
+            DraftReply.status.in_([
+                DraftReplyStatus.GENERATED,
+                DraftReplyStatus.EDITED,
+            ])
+        )
+
+    elif status:
+        try:
+            draft_status = DraftReplyStatus(status.lower())
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid draft status: {status}",
+            )
+
+        query = query.filter(
+            DraftReply.status == draft_status
+        )
+
+    drafts = (
+        query
+        .order_by(DraftReply.created_at.desc())
+        .all()
+    )
+
+    return {
+        "total": len(drafts),
+        "drafts": drafts,
+    }

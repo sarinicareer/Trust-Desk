@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.database.session import get_db
 
 from app.features.tickets.schemas import (
+    TicketContextResponse,
     TicketCreate,
     TicketResponse,
     TicketListResponse,
@@ -107,6 +108,49 @@ def get_tickets(
 
 
 # ---------------------------------
+# Get customer and order context for a ticket
+# Customers can access only their own context
+# Employees can access context for any ticket
+# ---------------------------------
+
+@router.get(
+    "/{ticket_id}/context",
+    response_model=TicketContextResponse,
+)
+def get_ticket_context(
+    ticket_id: str,
+    db: Session = Depends(get_db),
+    current_user: Customer | User = Depends(
+        require_access(
+            "customer",
+            "support_agent",
+            "support_manager",
+            "admin",
+        )
+    ),
+):
+    try:
+        context = TicketService.get_ticket_context(
+            db=db,
+            ticket_id=ticket_id,
+        )
+
+        if isinstance(current_user, Customer):
+            if context["customer"].customer_id != current_user.customer_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You can only access your own ticket context",
+                )
+
+        return context
+
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc),
+        )
+        
+# ---------------------------------
 # Get single ticket
 # Customer can view only their own ticket
 # Employees can view any ticket
@@ -142,3 +186,46 @@ def get_ticket(
 
     except LookupError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+# ---------------------------------
+# Get customer and order context for a ticket
+# Customers can access only their own context
+# Employees can access context for any ticket
+# ---------------------------------
+
+@router.get(
+    "/{ticket_id}/context",
+    response_model=TicketContextResponse,
+)
+def get_ticket_context(
+    ticket_id: str,
+    db: Session = Depends(get_db),
+    current_user: Customer | User = Depends(
+        require_access(
+            "customer",
+            "support_agent",
+            "support_manager",
+            "admin",
+        )
+    ),
+):
+    try:
+        context = TicketService.get_ticket_context(
+            db=db,
+            ticket_id=ticket_id,
+        )
+
+        if isinstance(current_user, Customer):
+            if context["customer"].customer_id != current_user.customer_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You can only access your own ticket context",
+                )
+
+        return context
+
+    except LookupError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc),
+        )
